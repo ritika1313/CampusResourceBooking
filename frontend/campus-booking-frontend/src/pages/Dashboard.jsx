@@ -1,9 +1,12 @@
+import { Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import AdminDashboard from './AdminDashboard'
-import UserDashboard from './UserDashboard'
+import FacultyDashboard from './FacultyDashboard'
+import StudentDashboard from './StudentDashboard'
 
-// One route, two layouts: admins see system statistics, everyone else sees their own bookings
+// Each role has its own home page. Administrators go to the separate admin portal.
 export default function Dashboard() {
-  const { isAdmin } = useAuth()
-  return isAdmin ? <AdminDashboard /> : <UserDashboard />
+  const { isAdmin, isFaculty } = useAuth()
+  if (isAdmin) return <Navigate to="/admin" replace />
+  if (isFaculty) return <FacultyDashboard />
+  return <StudentDashboard />
 }

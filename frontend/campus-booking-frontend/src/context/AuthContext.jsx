@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { loginRequest, getProfile } from '../api/auth'
+import { getProfile, loginRequest, logoutRequest } from '../api/auth'
 import { TOKEN_KEY, USER_KEY } from '../api/client'
+import { isAdminUser } from '../utils/format'
 
 const AuthContext = createContext(null)
 
@@ -14,10 +15,8 @@ function readStoredUser() {
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(readStoredUser)
-  // While we confirm the saved token is still valid, show a loading screen
   const [checking, setChecking] = useState(Boolean(localStorage.getItem(TOKEN_KEY)))
 
-  // On page refresh: ask the backend who the token belongs to
   useEffect(() => {
     if (!localStorage.getItem(TOKEN_KEY)) return
     getProfile()
@@ -26,7 +25,7 @@ export function AuthProvider({ children }) {
         localStorage.setItem(USER_KEY, JSON.stringify(profile))
       })
       .catch(() => {
-        // A 401 is handled in api/client.js. For network errors we keep the saved user.
+        // 401 is handled by Axios interceptor; keep stored user on transient offline errors
       })
       .finally(() => setChecking(false))
   }, [])
@@ -36,23 +35,43 @@ export function AuthProvider({ children }) {
     localStorage.setItem(TOKEN_KEY, data.token)
     localStorage.setItem(USER_KEY, JSON.stringify(data.user))
     setUser(data.user)
-    // The login response is short; the profile endpoint has name and email too
+    return data.user
+  }
+
+  function updateUser(profile) {
+    setUser(profile)
+    localStorage.setItem(USER_KEY, JSON.stringify(profile))
+  }
+
+  async function logout() {
     try {
-      const profile = await getProfile()
-      localStorage.setItem(USER_KEY, JSON.stringify(profile))
-      setUser(profile)
+      if (localStorage.getItem(TOKEN_KEY)) {
+        await logoutRequest()
+      }
     } catch {
-      /* keep the basic user from login */
+      // Clear browser session even if token was already expired
+    } finally {
+      localStorage.removeItem(TOKEN_KEY)
+      localStorage.removeItem(USER_KEY)
+      setUser(null)
     }
   }
 
-  function logout() {
-    localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(USER_KEY)
-    setUser(null)
+  const isAdmin = isAdminUser(user)
+  const isFaculty = Boolean(user && user.role === 'FACULTY' && !isAdmin)
+  const isStudent = Boolean(user && !isAdmin && !isFaculty)
+
+  const value = {
+    user,
+    checking,
+    login,
+    logout,
+    updateUser,
+    isAdmin,
+    isFaculty,
+    isStudent,
   }
 
-  const value = { user, checking, login, logout, isAdmin: user?.role === 'ADMIN' }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

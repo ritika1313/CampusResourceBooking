@@ -1,9 +1,8 @@
-import { useState } from 'react'
-import { ClipboardCheck, Check, X, Loader2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ClipboardCheck, Check, X, Loader2, Search } from 'lucide-react'
 import useFetch from '../hooks/useFetch'
-import { getBookings, getStudentGroups, reviewBooking } from '../api/bookings'
-import { getAllResources } from '../api/resources'
-import { BOOKING_STATUSES, formatDate, formatTimeRange, parseError } from '../utils/format'
+import { getBookings, reviewBooking } from '../api/bookings'
+import { BOOKING_STATUSES, formatDate, formatTimeRange, parseError, todayISO } from '../utils/format'
 import PageHeader from '../components/PageHeader'
 import Loading from '../components/Loading'
 import ErrorAlert from '../components/ErrorAlert'
@@ -13,33 +12,36 @@ import StatusBadge, { STATUS_LABEL } from '../components/StatusBadge'
 import Modal from '../components/Modal'
 
 export default function AdminApprovals() {
-  const { data, loading, error, reload } = useFetch(async () => {
-    const [bookings, resources, groups] = await Promise.all([
-      getBookings(),
-      getAllResources(),
-      getStudentGroups(),
-    ])
-    return { bookings, resources, groups }
-  })
+  const { data: bookings, loading, error, reload } = useFetch(getBookings)
 
   const [statusFilter, setStatusFilter] = useState('PENDING')
+  const [search, setSearch] = useState('')
   const [message, setMessage] = useState('')
   const [actionError, setActionError] = useState({ message: '', conflicts: [] })
   const [busyId, setBusyId] = useState(null)
 
-  // Reject dialog
   const [toReject, setToReject] = useState(null)
   const [reason, setReason] = useState('')
   const [reasonError, setReasonError] = useState('')
   const [rejecting, setRejecting] = useState(false)
 
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return (bookings || []).filter((b) => {
+      const matchesStatus = statusFilter === 'ALL' || b.status === statusFilter
+      const matchesSearch =
+        !q ||
+        b.subject.toLowerCase().includes(q) ||
+        (b.resource_name || '').toLowerCase().includes(q) ||
+        (b.requested_by_name || '').toLowerCase().includes(q)
+      return matchesStatus && matchesSearch
+    })
+  }, [bookings, statusFilter, search])
+
   if (loading) return <Loading text="Loading booking requests…" />
   if (error) return <ErrorAlert message={error} onRetry={reload} />
 
-  const resourceName = (id) => data.resources.find((r) => r.id === id)?.name || `Resource #${id}`
-  const groupName = (id) => data.groups.find((g) => g.id === id)?.code
-  const countOf = (status) => data.bookings.filter((b) => b.status === status).length
-  const visible = data.bookings.filter((b) => statusFilter === 'ALL' || b.status === statusFilter)
+  const countOf = (status) => bookings.filter((b) => b.status === status).length
 
   async function handleApprove(booking) {
     setMessage('')
@@ -50,7 +52,6 @@ export default function AdminApprovals() {
       setMessage(`“${booking.subject}” was approved.`)
       await reload()
     } catch (err) {
-      // The backend refuses approval if the slot now clashes, and sends the list of conflicts
       const parsed = parseError(err)
       setActionError({ message: parsed.message, conflicts: parsed.conflicts })
     } finally {
@@ -73,7 +74,11 @@ export default function AdminApprovals() {
     setReasonError('')
     try {
       await reviewBooking(toReject.id, 'REJECT', reason.trim())
-      setMessage(`“${toReject.subject}” was rejected.`)
+      setMessage(
+        toReject.status === 'APPROVED'
+          ? `Approval of “${toReject.subject}” was revoked.`
+          : `“${toReject.subject}” was rejected.`
+      )
       setToReject(null)
       await reload()
     } catch (err) {
@@ -84,29 +89,42 @@ export default function AdminApprovals() {
   }
 
   return (
-    <div>
-      <PageHeader title="Booking Approvals" subtitle="Review requests from students and faculty." />
+    <div className="space-y-5">
+      <PageHeader
+        title="Booking Approvals"
+        subtitle="Review booking requests from students and faculty. Conflicts are re-checked before approval. Approved bookings can be revoked with a reason."
+      />
 
-      <div className="mb-4 space-y-3">
-        <SuccessAlert message={message} />
-        <ErrorAlert message={actionError.message} conflicts={actionError.conflicts} />
-      </div>
+      <SuccessAlert message={message} />
+      <ErrorAlert message={actionError.message} conflicts={actionError.conflicts} />
 
-      <div className="mb-4 flex flex-wrap gap-2">
-        {['PENDING', ...BOOKING_STATUSES.filter((s) => s !== 'PENDING'), 'ALL'].map((s) => (
-          <button
-            key={s}
-            onClick={() => setStatusFilter(s)}
-            className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
-              statusFilter === s
-                ? 'border-navy-800 bg-navy-800 text-white'
-                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            {s === 'ALL' ? 'All' : STATUS_LABEL[s]}{' '}
-            <span className="opacity-70">({s === 'ALL' ? data.bookings.length : countOf(s)})</span>
-          </button>
-        ))}
+      <div className="panel space-y-3 p-4">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            className="input pl-9"
+            placeholder="Search by subject, resource or requester name…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {['PENDING', ...BOOKING_STATUSES.filter((s) => s !== 'PENDING'), 'ALL'].map((s) => (
+            <button
+              key={s}
+              onClick={() => setStatusFilter(s)}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                statusFilter === s
+                  ? 'border-navy-800 bg-navy-800 text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {s === 'ALL' ? 'All' : STATUS_LABEL[s]}{' '}
+              <span className="opacity-75">({s === 'ALL' ? bookings.length : countOf(s)})</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {visible.length === 0 ? (
@@ -114,39 +132,85 @@ export default function AdminApprovals() {
           <EmptyState
             icon={ClipboardCheck}
             title={statusFilter === 'PENDING' ? 'No pending requests' : 'Nothing to show'}
-            text={statusFilter === 'PENDING' ? 'New booking requests will appear here for review.' : 'No bookings with this status.'}
+            text={
+              statusFilter === 'PENDING'
+                ? 'All pending booking requests have been reviewed.'
+                : 'No bookings match your filters.'
+            }
           />
         </div>
       ) : (
         <div className="panel divide-y divide-slate-100">
           {visible.map((b) => (
-            <div key={b.id} className="flex flex-wrap items-start justify-between gap-4 p-4">
-              <div className="min-w-0 flex-1">
+            <div key={b.id} className="flex flex-wrap items-start justify-between gap-4 p-5">
+              <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-semibold text-slate-900">{b.subject}</h3>
+                  <h3 className="text-base font-semibold text-navy-900">{b.subject}</h3>
                   <StatusBadge status={b.status} />
                 </div>
-                <p className="mt-1 text-sm text-slate-700">
-                  {resourceName(b.resource)} · {formatDate(b.date)} · {formatTimeRange(b.start_time, b.end_time)}
+
+                <p className="text-sm font-medium text-slate-700">
+                  {b.resource_name || `Resource #${b.resource}`}
+                  {b.resource_location ? ` (${b.resource_location})` : ''} · {formatDate(b.date)} ·{' '}
+                  {formatTimeRange(b.start_time, b.end_time)}
                 </p>
-                <p className="mt-1 text-sm text-slate-500">{b.purpose}</p>
-                <p className="mt-1.5 text-xs text-slate-400">
-                  {/* requested_by_name only exists if the optional backend change in the README is made */}
-                  Requested by {b.requested_by_name || `user #${b.requested_by}`}
-                  {b.student_group && groupName(b.student_group) ? ` · Group ${groupName(b.student_group)}` : ''}
-                </p>
+
+                <p className="text-sm text-slate-500">{b.purpose}</p>
+
+                <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs text-slate-500">
+                  <span>
+                    Requested by <strong className="text-slate-700">{b.requested_by_name}</strong> ({b.requested_by_role})
+                  </span>
+                  {b.faculty_name && (
+                    <span>
+                      Faculty: <strong className="text-slate-700">{b.faculty_name}</strong>
+                    </span>
+                  )}
+                  {b.student_group_code && (
+                    <span>
+                      Group: <strong className="text-slate-700">{b.student_group_code}</strong>
+                    </span>
+                  )}
+                </div>
+
                 {b.status === 'REJECTED' && b.rejection_reason && (
-                  <p className="mt-1 text-xs text-red-700">Rejection reason: {b.rejection_reason}</p>
+                  <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">
+                    <strong>Rejection reason:</strong> {b.rejection_reason}
+                  </p>
+                )}
+
+                {b.reviewed_by_name && (
+                  <p className="text-[11px] text-slate-400">Reviewed by {b.reviewed_by_name}</p>
                 )}
               </div>
 
+              {b.status === 'APPROVED' && b.date >= todayISO() && (
+                <div className="flex gap-2">
+                  <button className="btn-secondary btn-sm text-red-700" onClick={() => openReject(b)}>
+                    <X className="h-3.5 w-3.5" /> Revoke
+                  </button>
+                </div>
+              )}
+
               {b.status === 'PENDING' && (
                 <div className="flex gap-2">
-                  <button className="btn-success btn-sm" onClick={() => handleApprove(b)} disabled={busyId === b.id}>
-                    {busyId === b.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                  <button
+                    className="btn-success btn-sm"
+                    onClick={() => handleApprove(b)}
+                    disabled={busyId === b.id}
+                  >
+                    {busyId === b.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Check className="h-3.5 w-3.5" />
+                    )}
                     Approve
                   </button>
-                  <button className="btn-secondary btn-sm text-red-700" onClick={() => openReject(b)} disabled={busyId === b.id}>
+                  <button
+                    className="btn-secondary btn-sm text-red-700"
+                    onClick={() => openReject(b)}
+                    disabled={busyId === b.id}
+                  >
                     <X className="h-3.5 w-3.5" /> Reject
                   </button>
                 </div>
@@ -158,29 +222,33 @@ export default function AdminApprovals() {
 
       {toReject && (
         <Modal
-          title="Reject booking request"
+          title={toReject.status === 'APPROVED' ? 'Revoke approved booking' : 'Reject booking request'}
           onClose={() => setToReject(null)}
           footer={
             <>
-              <button className="btn-secondary" onClick={() => setToReject(null)}>Cancel</button>
+              <button className="btn-secondary" onClick={() => setToReject(null)}>
+                Cancel
+              </button>
               <button className="btn-danger" onClick={handleReject} disabled={rejecting}>
                 {rejecting && <Loader2 className="h-4 w-4 animate-spin" />}
-                Reject request
+                {toReject.status === 'APPROVED' ? 'Confirm Revoke' : 'Confirm Rejection'}
               </button>
             </>
           }
         >
           <p className="mb-3 text-sm text-slate-600">
-            “{toReject.subject}” — {resourceName(toReject.resource)}, {formatDate(toReject.date)}
+            “{toReject.subject}” — {toReject.resource_name}, {formatDate(toReject.date)}
           </p>
-          <label className="label" htmlFor="reason">Reason for rejection *</label>
+          <label className="label" htmlFor="reason">
+            {toReject.status === 'APPROVED' ? 'Reason for revoking *' : 'Reason for rejection *'}
+          </label>
           <textarea
             id="reason"
             rows={3}
             className="input"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Explain why this request cannot be approved"
+            placeholder="Explain your decision. The requester will see this…"
           />
           {reasonError && <p className="field-error">{reasonError}</p>}
         </Modal>

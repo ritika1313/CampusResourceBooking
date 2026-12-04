@@ -1,4 +1,4 @@
-// Labels for the choices defined in the Django models
+// Labels matching Django model choices
 export const RESOURCE_TYPES = {
   CLASSROOM: 'Classroom',
   LAB: 'Laboratory',
@@ -15,7 +15,6 @@ export const ROLE_LABELS = {
 
 export const BOOKING_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED']
 
-// Today's date as YYYY-MM-DD in the user's local time (used as the minimum for date inputs)
 export function todayISO() {
   const d = new Date()
   const month = String(d.getMonth() + 1).padStart(2, '0')
@@ -23,7 +22,6 @@ export function todayISO() {
   return `${d.getFullYear()}-${month}-${day}`
 }
 
-// "2026-11-30" -> "30 Nov 2026"
 export function formatDate(isoDate) {
   if (!isoDate) return ''
   const [y, m, d] = isoDate.split('-').map(Number)
@@ -34,7 +32,6 @@ export function formatDate(isoDate) {
   })
 }
 
-// "14:30:00" -> "2:30 PM"
 export function formatTime(time) {
   if (!time) return ''
   const [h, m] = time.split(':').map(Number)
@@ -45,11 +42,29 @@ export function formatTime(time) {
 
 export const formatTimeRange = (start, end) => `${formatTime(start)} – ${formatTime(end)}`
 
-// Turns an Axios error into something a page can show.
-// Returns { message, fields, conflicts }
-//   message   -> one sentence for an alert box
-//   fields    -> { fieldName: 'error text' } for 400 validation errors
-//   conflicts -> list of booking-conflict messages from the backend
+export function formatDateTime(isoString) {
+  if (!isoString) return ''
+  const d = new Date(isoString)
+  if (Number.isNaN(d.getTime())) return isoString
+  return d.toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+export function isAdminUser(user) {
+  return Boolean(user && (user.role === 'ADMIN' || user.is_staff || user.is_superuser))
+}
+
+export function displayUserName(user) {
+  if (!user) return ''
+  return user.full_name || [user.first_name, user.last_name].filter(Boolean).join(' ') || user.username
+}
+
+// Converts Axios / DRF errors into a clean UI structure
 export function parseError(err) {
   if (!err.response) {
     return {
@@ -65,9 +80,9 @@ export function parseError(err) {
   const fields = {}
 
   if (status === 401) {
-    message = 'Your session has expired. Please log in again.'
+    message = 'Your session has expired. Please sign in again.'
   } else if (status === 403) {
-    message = data?.detail || 'You do not have permission to do this.'
+    message = data?.detail || 'You do not have permission to perform this action.'
   } else if (status >= 500) {
     message = 'Something went wrong on the server. Please try again.'
   } else if (data && typeof data === 'object') {
@@ -76,9 +91,12 @@ export function parseError(err) {
     if (Array.isArray(data.conflicts)) conflicts = data.conflicts
     if (Array.isArray(data.booking_conflicts)) {
       conflicts = data.booking_conflicts
-      if (!message) message = 'This time slot is not available.'
+      if (!message) message = 'This time slot has scheduling conflicts.'
     }
-    const special = ['error', 'detail', 'conflicts', 'booking_conflicts']
+    const special = ['error', 'detail', 'conflicts', 'booking_conflicts', 'non_field_errors']
+    if (Array.isArray(data.non_field_errors) && !message) {
+      message = data.non_field_errors.join(' ')
+    }
     Object.entries(data).forEach(([key, value]) => {
       if (!special.includes(key)) {
         fields[key] = Array.isArray(value) ? value.join(' ') : String(value)

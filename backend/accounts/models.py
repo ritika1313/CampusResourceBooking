@@ -21,5 +21,10 @@ class User(AbstractUser):
         blank=True
     )
 
+    def save(self, *args, **kwargs):
+        if self.is_superuser and self.role != 'ADMIN':
+            self.role = 'ADMIN'
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.username} ({self.role})"

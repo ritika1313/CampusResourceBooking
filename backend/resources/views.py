@@ -1,43 +1,46 @@
+from django.db.models import Q
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 
+from accounts.permissions import IsAdminUser
 from .models import Resource
 from .serializers import ResourceSerializer
 
 
-class IsAdminUser(IsAuthenticated):
-
-    def has_permission(self, request, view):
-        return (
-            super().has_permission(request, view)
-            and (
-                request.user.is_staff
-                or request.user.role == 'ADMIN'
-            )
-        )
-
-
-# All users can view active resources
+# All authenticated users can view active resources
 class ResourceListView(generics.ListAPIView):
 
     serializer_class = ResourceSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return Resource.objects.filter(
-            is_active=True
-        ).order_by('resource_type', 'name')
+        queryset = Resource.objects.filter(is_active=True)
+
+        resource_type = self.request.query_params.get('resource_type')
+        search = self.request.query_params.get('search')
+        min_capacity = self.request.query_params.get('min_capacity')
+
+        if resource_type:
+            queryset = queryset.filter(resource_type=resource_type)
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search) | Q(location__icontains=search)
+            )
+        if min_capacity and min_capacity.isdigit():
+            queryset = queryset.filter(capacity__gte=int(min_capacity))
+
+        return queryset.order_by('resource_type', 'name')
 
 
-# Only Admin can create and view all resources
+# Only Admin can create and view all resources (active + inactive)
 class ResourceListCreateView(generics.ListCreateAPIView):
 
-    queryset = Resource.objects.all()
+    queryset = Resource.objects.all().order_by('-is_active', 'resource_type', 'name')
     serializer_class = ResourceSerializer
     permission_classes = [IsAdminUser]
 
 
-# Only Admin can update, view or deactivate a resource
+# Only Admin can view, update, reactivate or soft-deactivate a resource
 class ResourceDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     queryset = Resource.objects.all()
